@@ -1,63 +1,14 @@
+
 import { useState, useEffect } from "react";
 import style from "./Home.module.css";
 import apiClient from "../../axiosClient";
-// const products = [
-//   {
-//     id: 1,
-//     name: "Classic Jacket",
-//     category: "men",
-//     price: 59.99,
-//     image: "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=600",
-//   },
-//   {
-//     id: 2,
-//     name: "Summer Dress",
-//     category: "women",
-//     price: 44.99,
-//     image: "https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=600",
-//   },
-//   {
-//     id: 3,
-//     name: "Kids' Hoodie",
-//     category: "children",
-//     price: 29.99,
-//     image: "https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?w=600",
-//   },
-//   {
-//     id: 1,
-//     name: "Classic Jacket",
-//     category: "men",
-//     price: 59.99,
-//     image: "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=600",
-//   },
-//   {
-//     id: 2,
-//     name: "Summer Dress",
-//     category: "women",
-//     price: 44.99,
-//     image: "https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=600",
-//   },
-//   {
-//     id: 3,
-//     name: "Kids' Hoodie",
-//     category: "children",
-//     price: 29.99,
-//     image: "https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?w=600",
-//   },
-// ];
-const editProduct = await apiClient.updateProduct(
-   "6afef914138197af6b87ed8c",
-     {
-      image: "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=600"
-     }
-);
-  const products = await apiClient.getProducts();
- console.log(products)
+
 const categories = ["all", "men", "women", "children"];
 
 function readCart() {
   try {
-    return JSON.parse(localStorage.getItem("cart") || "[]");
+    const savedCart = JSON.parse(localStorage.getItem("cart") || "[]");
+    return Array.isArray(savedCart) ? savedCart : [];
   } catch {
     return [];
   }
@@ -67,14 +18,34 @@ const Home = () => {
   const [category, setCategory] = useState("all");
   const [cart, setCart] = useState(readCart);
   const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
     const fetchProducts = async () => {
       try {
         const data = await apiClient.getProducts();
-        setProducts(data);
+
+        console.log("Products received:", data);
+
+        const productList = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.products)
+            ? data.products
+            : [];
+
+        setProducts(productList);
       } catch (error) {
-        console.error("Failed to fetch products:", error);
+        console.error(
+          "Failed to fetch products:",
+          error.response?.data || error.message
+        );
+
+        setErrorMessage(
+          "Unable to load products. Please check your server."
+        );
+      } finally {
+        setLoading(false);
       }
     };
 
@@ -84,24 +55,52 @@ const Home = () => {
   const visibleProducts =
     category === "all"
       ? products
-      : products.filter((product) => product.category === category);
+      : products.filter(
+          (product) =>
+            product.category?.toLowerCase() === category
+        );
 
   function addToCart(product) {
-    const updatedCart = [...cart];
-    const existingProduct = updatedCart.find((item) => item.id === product.id);
+    const productId = product._id || product.id;
+
+    if (!productId) {
+      console.error("Product is missing its ID:", product);
+      return;
+    }
+
+    const existingProduct = cart.find(
+      (item) => String(item._id || item.id) === String(productId)
+    );
+
+    let updatedCart;
 
     if (existingProduct) {
-      existingProduct.quantity += 1;
+      updatedCart = cart.map((item) =>
+        String(item._id || item.id) === String(productId)
+          ? { ...item, quantity: (item.quantity || 0) + 1 }
+          : item
+      );
     } else {
-      updatedCart.push({ ...product, quantity: 1 });
+      updatedCart = [
+        ...cart,
+        {
+          ...product,
+          id: productId,
+          quantity: 1,
+        },
+      ];
     }
 
     setCart(updatedCart);
     localStorage.setItem("cart", JSON.stringify(updatedCart));
+
     window.dispatchEvent(new Event("cart-updated"));
   }
 
-  const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0);
+  const cartItemCount = cart.reduce(
+    (total, item) => total + (Number(item.quantity) || 0),
+    0
+  );
 
   return (
     <>
@@ -113,7 +112,9 @@ const Home = () => {
       </section>
 
       <main className={style.container}>
-        <p className={style.cartCount}>Cart: {cartItemCount} items</p>
+        <p className={style.cartCount}>
+          Cart: {cartItemCount} items
+        </p>
 
         <div
           className={style.filterBar}
@@ -137,20 +138,33 @@ const Home = () => {
         </div>
 
         <div className={style.productGrid}>
-          {visibleProducts.length > 0 ? (
+          {loading ? (
+            <p>Loading products...</p>
+          ) : errorMessage ? (
+            <p className={style.emptyMessage}>{errorMessage}</p>
+          ) : visibleProducts.length > 0 ? (
             visibleProducts.map((product) => (
-              <article className={style.productCard} key={product.id}>
+              <article
+                className={style.productCard}
+                key={product._id || product.id}
+              >
                 <img
                   className={style.productImage}
                   src={product.image}
-                  alt={product.name}
+                  alt={product.name || "Product"}
                 />
+
                 <div className={style.productInfo}>
                   <h2>{product.name}</h2>
-                  <p className={style.productCategory}>{product.category}</p>
-                  <p className={style.productPrice}>
-                    ${product.price.toFixed(2)}
+
+                  <p className={style.productCategory}>
+                    {product.category}
                   </p>
+
+                  <p className={style.productPrice}>
+                    ${Number(product.price || 0).toFixed(2)}
+                  </p>
+
                   <button
                     className={style.addToCartBtn}
                     type="button"
@@ -162,7 +176,9 @@ const Home = () => {
               </article>
             ))
           ) : (
-            <p className={style.emptyMessage}>No products in this category.</p>
+            <p className={style.emptyMessage}>
+              No products in this category.
+            </p>
           )}
         </div>
       </main>
